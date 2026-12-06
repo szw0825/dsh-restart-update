@@ -1,0 +1,56 @@
+{
+  "name": "dsh-restart-update",
+  "version": "0.1.0",
+  "description": "在 dsh web 侧边栏底部提供「检查更新」与「重启」两个按钮：每小时检查 dsh web 是否有新版本，可查看更新说明并一键更新、重启；有任务正在运行时会先弹窗确认。",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "restart",
+    "update",
+    "updater"
+  ],
+  "license": "MIT",
+  "author": "szw0825",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/szw0825/dsh-restart-update.git"
+  },
+  "homepage": "https://github.com/szw0825/dsh-restart-update#readme",
+  "bugs": {
+    "url": "https://github.com/szw0825/dsh-restart-update/issues"
+  },
+  "engines": {
+    "node": ">=20",
+    "dsh": ">=0.2.3-0 <0.3.0"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale",
+    "icon.svg",
+    "screenshots.json",
+    "docs",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  }
+}

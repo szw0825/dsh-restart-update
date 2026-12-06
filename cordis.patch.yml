@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-restart-update
+      name: 'dsh-restart-update'

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Updates & Restart",
+    "description": "Adds two buttons to the foot of the dsh web sidebar: check for a newer dsh web, read its release notes, update and restart in one go, or just restart. Both actions confirm first when a task is running.",
+    "detail": "docs/DETAIL.md"
+  }
+}
