@@ -1,6 +1,6 @@
 {
   "name": "dsh-restart-update",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "在 dsh web 侧边栏底部提供「检查更新」与「重启」两个按钮：每小时检查 dsh web 是否有新版本，可查看更新说明并一键更新、重启；有任务正在运行时会先弹窗确认。",
   "keywords": [
     "dsh",

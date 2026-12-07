@@ -59,6 +59,9 @@ window.__ModuleLoader__.load({
       'state.failed': '操作失败',
       'state.timeout': '超时未完成，请手动刷新页面',
       'state.checkFailed': '检查失败',
+      'state.not-npm-global': '需手动更新',
+      'state.unknown-install': '找不到安装位置',
+      'state.bad-version': '版本号无效',
     }
 
     const en = {
@@ -91,9 +94,18 @@ window.__ModuleLoader__.load({
       'state.failed': 'Failed',
       'state.timeout': 'Timed out — reload the page manually',
       'state.checkFailed': 'Check failed',
+      'state.not-npm-global': 'Update manually',
+      'state.unknown-install': 'Install path unknown',
+      'state.bad-version': 'Bad version',
     }
 
     /* ------------------------------------------------------------- styling */
+
+    /** Failure codes with a label of their own; anything else is a plain "failed". */
+    const FAILURE_LABELS = new Set(['timeout', 'not-npm-global', 'unknown-install', 'bad-version'])
+    const failureLabel = (translate, code) => translate(
+      FAILURE_LABELS.has(code) ? `state.${code}` : 'state.failed',
+    )
 
     // Geometry and tokens copied from the shipped sidebar-foot action, the
     // settings trigger and the menu surface: 32px rows, 12px radius, 14/12px
@@ -631,7 +643,7 @@ window.__ModuleLoader__.load({
         wide ? h('span', { className: 'rb-label' }, label) : null,
         wide && failureText !== undefined
           ? h('span', { className: 'rb-state rb-state-error', title: String(failureText) },
-            failureText === 'timeout' ? translate('state.timeout') : translate('state.failed'))
+            failureLabel(translate, failureText))
           : wide && version !== undefined
             ? h('span', { className: ready ? 'rb-state rb-state-ready' : 'rb-state' }, `v${version}`)
             : null)))
@@ -717,7 +729,7 @@ window.__ModuleLoader__.load({
           wide ? h('span', { className: 'rb-label' }, label) : null,
           wide && failure !== undefined
             ? h('span', { className: 'rb-state rb-state-error' },
-              failure === 'timeout' ? translate('state.timeout') : translate('state.failed'))
+              failureLabel(translate, failure))
             : null)))
     }
 

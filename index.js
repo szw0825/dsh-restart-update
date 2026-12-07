@@ -12,7 +12,7 @@
  * a model, writes to a session, or opens a turn.
  */
 import { spawn } from 'node:child_process'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { get as httpsGet } from 'node:https'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -139,11 +139,26 @@ function httpsJson(url, extraHeaders = {}) {
 
 /* ---------------------------------------------------------------- install */
 
-/** `.../node_modules/@deepseek-ai/dsh`, derived from the running script. */
+/** Resolve symlinks; a missing path keeps its own spelling. */
+function realPath(path) {
+  try {
+    return realpathSync(path)
+  } catch {
+    return path
+  }
+}
+
+/**
+ * `.../node_modules/@deepseek-ai/dsh`, derived from the running script.
+ *
+ * Resolved: dsh is often launched through a symlink (`node-current`, `/usr/local/bin`),
+ * while `npm prefix -g` reports the real directory. Comparing the two spellings would
+ * reject an install that is in fact exactly the one running.
+ */
 function dshRoot() {
   const entry = process.argv[1]
   if (typeof entry !== 'string' || entry === '') return undefined
-  const root = dirname(dirname(entry))
+  const root = realPath(dirname(dirname(entry)))
   return root.endsWith(PACKAGE) ? root : undefined
 }
 
@@ -457,7 +472,7 @@ async function startUpdate(ctx, state, target) {
     if (prefix.code !== 0) return { ok: false, error: 'unknown-install', detail: prefix.stderr.trim() }
     state.npmPrefix = prefix.stdout.trim()
   }
-  const expected = join(state.npmPrefix, 'lib', 'node_modules', PACKAGE)
+  const expected = realPath(join(state.npmPrefix, 'lib', 'node_modules', PACKAGE))
   if (root !== expected) {
     return {
       ok: false,
