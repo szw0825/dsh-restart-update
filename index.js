@@ -148,6 +148,16 @@ function realPath(path) {
   }
 }
 
+/** Last lines of a log file, short enough to sit in a tooltip. */
+function logTail(path) {
+  try {
+    const lines = readFileSync(path, 'utf8').trimEnd().split('\n')
+    return lines.slice(-2).join(' | ').slice(0, 300)
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * `.../node_modules/@deepseek-ai/dsh`, derived from the running script.
  *
@@ -495,50 +505,64 @@ async function startUpdate(ctx, state, target) {
 
   const logFile = join(homedir(), '.dsh', 'restart-button-update.log')
   try { mkdirSync(dirname(logFile), { recursive: true }) } catch {}
-  const install = `npm install -g ${PACKAGE}@${target} >> ${shellQuote(logFile)} 2>&1`
   const unit = owningUnit()
 
   if (unit !== undefined && !UNIT_PATTERN.test(unit)) {
     state.log(`refusing to use unit name ${JSON.stringify(unit)}; falling back to in-place`)
   }
-  if (unit !== undefined && UNIT_PATTERN.test(unit)) {
-    const name = `dsh-update-${process.pid}-${Math.random().toString(36).slice(2, 8)}`
-    try {
-      const child = spawn('systemd-run', [
-        '--user', '--no-block', '--collect', '--quiet', '--unit', name,
-        '--description', `dsh-restart-update: install ${PACKAGE}@${target}`,
-        '/bin/sh', '-c', `${install} && systemctl --user restart ${unit}`,
-      ], { detached: true, env: process.env, stdio: 'ignore' })
-      child.on('error', (error) => {
-        state.updating = false
-        state.updateError = String(error)
-      })
-      child.unref()
-      state.log(`update to ${target} scheduled through ${unit}`)
-      return { ok: true, strategy: 'systemd', unit, target, log: logFile }
-    } catch (error) {
-      state.updating = false
-      state.updateError = String(error)
-      return { ok: false, error: 'spawn-failed', detail: String(error) }
-    }
+  const restartViaUnit = unit !== undefined && UNIT_PATTERN.test(unit)
+
+  // The install runs in a detached shell, not in a transient unit: a systemd unit
+  // starts with the manager's environment, which knows nothing about the node and
+  // npm that this dsh was started with, and `npm: not found` is the silent result.
+  // Inheriting our environment and preferring the prefix we just measured keeps the
+  // upgrade in the same installation.
+  const prefixBin = join(state.npmPrefix, 'bin')
+  const parts = (process.env.PATH ?? '').split(':').filter(Boolean)
+  const env = {
+    ...process.env,
+    PATH: parts.includes(prefixBin) ? parts.join(':') : [prefixBin, ...parts].join(':'),
   }
 
+  const install = `npm install -g ${PACKAGE}@${target} >> ${shellQuote(logFile)} 2>&1`
+  const after = restartViaUnit
+    ? `systemctl --user restart ${unit}`
+    : `while kill -0 ${process.pid} 2>/dev/null; do sleep 0.2; done; sleep 0.6; exec "$0" "$@"`
+  const script = `${install}; code=$?; if [ $code -eq 0 ]; then ${after}; fi; exit $code`
+
   try {
-    const script = `${install}; while kill -0 ${process.pid} 2>/dev/null; do sleep 0.2; done; sleep 0.6; exec "$0" "$@"`
-    const child = spawn('sh', ['-c', script, process.execPath, ...process.argv.slice(1)], {
-      detached: true, cwd: process.cwd(), env: process.env, stdio: 'ignore',
+    const child = spawn('/bin/sh', ['-c', script, process.execPath, ...process.argv.slice(1)], {
+      detached: true, cwd: process.cwd(), env, stdio: 'ignore',
     })
     child.on('error', (error) => {
       state.updating = false
       state.updateError = String(error)
     })
+    child.on('exit', (code) => {
+      if (code === 0 || !state.updating) return
+      state.updating = false
+      if (state.updateTimer !== undefined) clearTimeout(state.updateTimer)
+      const tail = logTail(logFile)
+      state.updateError = `npm install -g ${PACKAGE}@${target} exited ${code}`
+        + (tail === undefined ? '' : `: ${tail}`)
+      state.log(`update to ${target} failed with ${code}`)
+    })
     child.unref()
-    state.log(`update to ${target} runs detached, then re-execs this process`)
-    setTimeout(() => {
-      try { process.kill(process.pid, 'SIGTERM') } catch {}
-      setTimeout(() => { process.exit(0) }, 4000)
-    }, 300)
-    return { ok: true, strategy: 'in-place', target, log: logFile }
+
+    if (!restartViaUnit) {
+      setTimeout(() => {
+        try { process.kill(process.pid, 'SIGTERM') } catch {}
+        setTimeout(() => { process.exit(0) }, 4000)
+      }, 300)
+    }
+    state.log(`update to ${target} started ${restartViaUnit ? `through ${unit}` : 'in place'}`)
+    return {
+      ok: true,
+      strategy: restartViaUnit ? 'systemd' : 'in-place',
+      ...(restartViaUnit ? { unit } : {}),
+      target,
+      log: logFile,
+    }
   } catch (error) {
     state.updating = false
     state.updateError = String(error)
