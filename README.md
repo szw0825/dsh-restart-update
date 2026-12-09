@@ -43,7 +43,7 @@ dsh plugin add /path/to/dsh-restart-update
 
 `index.js` 是 Host 半边（HTTP 路由 `GET|POST /api/dsh-restart-update`），`client.js` 是浏览器半边（一个纯 `__ModuleLoader__` bundle，没有构建步骤）。`POST {"action":"simulate","latest":"9.9.9-alpha.1"}` 可以伪造一个可用版本，方便调界面；`{"action":"simulate","clear":true}` 撤销。
 
-细节见 [docs/DETAIL.md](docs/DETAIL.md)。
+细节见 [docs/DETAIL.md](docs/DETAIL.md)，发版流程见 [docs/RELEASING.md](docs/RELEASING.md)。
 
 ## English
 
