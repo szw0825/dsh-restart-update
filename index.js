@@ -16,6 +16,7 @@ import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { get as httpsGet } from 'node:https'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { readStateFile, writeStateFile } from './state-file.js'
 
 const ROUTE = '/api/dsh-restart-update'
 const PACKAGE = '@deepseek-ai/dsh'
@@ -309,7 +310,46 @@ function createState(ctx) {
     npmPrefix: undefined,
     sim: undefined,
   }
+  restoreLastCheck(state)
   return state
+}
+
+/**
+ * Seed the in-memory state from the last successful check so a restart does
+ * not erase a known newer dsh. Only a persisted version that still beats the
+ * installed one is restored — after a manual upgrade the row must go back to
+ * "check for updates".
+ */
+function restoreLastCheck(state) {
+  const saved = readStateFile()
+  if (saved === undefined) return
+  const latest = typeof saved.latest === 'string' ? saved.latest : undefined
+  if (latest === undefined || parseVersion(latest) === undefined) return
+  if (state.installed === undefined) return
+  if (compareVersion(latest, state.installed) <= 0) return
+  state.latest = latest
+  state.npmPublishedAt = typeof saved.npmPublishedAt === 'string' ? saved.npmPublishedAt : undefined
+  state.publishedAt = state.npmPublishedAt
+  state.lastCheckAt = typeof saved.checkedAt === 'number' ? saved.checkedAt : undefined
+  if (saved.notes !== undefined && saved.notes?.version === latest && typeof saved.notes.body === 'string') {
+    state.notes = { version: latest, body: saved.notes.body }
+    state.notesStatus = saved.notes.body === '' ? 'missing' : 'ok'
+  }
+  state.updateAvailable = true
+  state.log(`restored last check: installed ${state.installed}, latest ${latest}`)
+}
+
+/** Remember the current result, so the next process starts where this one left off. */
+function rememberLastCheck(state) {
+  if (state.sim !== undefined) return
+  if (state.latest === undefined) return
+  writeStateFile({
+    latest: state.latest,
+    installed: state.installed,
+    npmPublishedAt: state.npmPublishedAt,
+    checkedAt: state.lastCheckAt,
+    notes: state.notes === undefined ? undefined : { version: state.notes.version, body: state.notes.body },
+  })
 }
 
 async function fetchNotes(ctx, state, version) {
@@ -387,6 +427,7 @@ async function runCheck(ctx, state) {
   } catch (error) {
     state.notesError = String(error?.message ?? error)
   }
+  rememberLastCheck(state)
 }
 
 /* ------------------------------------------------------------------ status */
