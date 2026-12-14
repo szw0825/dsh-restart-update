@@ -30,6 +30,8 @@ jobs:
       # read without credentials: the job summary plus an issue.
       - name: Report failure
         if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           {
             echo '### npm publish failed'
@@ -38,9 +40,7 @@ jobs:
             echo '```'
             echo "npm $(npm --version), node $(node --version)"
           } >> "$GITHUB_STEP_SUMMARY"
-          body="$(python3 -c "import json,sys;print(json.dumps({'title':'release: npm publish failed','body':'```\n'+open('/tmp/publish.log').read()[-6000:]+'\n```'}))")"
-          curl -s -X POST \
-            -H "Authorization: Bearer ${{ github.token }}" \
-            -H "Accept: application/vnd.github+json" \
-            https://api.github.com/repos/${{ github.repository }}/issues \
-            -d "$body" > /dev/null
+          gh issue create \
+            --repo "${{ github.repository }}" \
+            --title "release: npm publish failed (${{ github.ref_name }})" \
+            --body-file /tmp/publish.log || true
