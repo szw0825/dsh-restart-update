@@ -9,7 +9,6 @@ on:
 permissions:
   contents: read
   id-token: write
-  issues: write
 
 jobs:
   publish:
@@ -25,22 +24,4 @@ jobs:
       - name: Publish
         run: |
           set -o pipefail
-          npm publish --provenance --access public 2>&1 | tee /tmp/publish.log
-      # Until publishing works unattended, surface the error where it can be
-      # read without credentials: the job summary plus an issue.
-      - name: Report failure
-        if: failure()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          {
-            echo '### npm publish failed'
-            echo '```'
-            tail -40 /tmp/publish.log || true
-            echo '```'
-            echo "npm $(npm --version), node $(node --version)"
-          } >> "$GITHUB_STEP_SUMMARY"
-          gh issue create \
-            --repo "${{ github.repository }}" \
-            --title "release: npm publish failed (${{ github.ref_name }})" \
-            --body-file /tmp/publish.log || true
+          npm publish --provenance --access public
