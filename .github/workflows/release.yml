@@ -9,6 +9,7 @@ on:
 permissions:
   contents: read
   id-token: write
+  issues: write
 
 jobs:
   publish:
@@ -21,4 +22,25 @@ jobs:
           registry-url: https://registry.npmjs.org
       - run: npm install -g npm@latest
       - run: node --check index.js && node --check client.js
-      - run: npm publish --provenance --access public
+      - name: Publish
+        run: |
+          set -o pipefail
+          npm publish --provenance --access public 2>&1 | tee /tmp/publish.log
+      # Until publishing works unattended, surface the error where it can be
+      # read without credentials: the job summary plus an issue.
+      - name: Report failure
+        if: failure()
+        run: |
+          {
+            echo '### npm publish failed'
+            echo '```'
+            tail -40 /tmp/publish.log || true
+            echo '```'
+            echo "npm $(npm --version), node $(node --version)"
+          } >> "$GITHUB_STEP_SUMMARY"
+          body="$(python3 -c "import json,sys;print(json.dumps({'title':'release: npm publish failed','body':'```\n'+open('/tmp/publish.log').read()[-6000:]+'\n```'}))")"
+          curl -s -X POST \
+            -H "Authorization: Bearer ${{ github.token }}" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/${{ github.repository }}/issues \
+            -d "$body" > /dev/null
