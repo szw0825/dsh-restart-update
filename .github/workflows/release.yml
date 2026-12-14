@@ -1,0 +1,24 @@
+name: release
+
+# Publishes to npm through trusted publishing (OIDC): no NPM_TOKEN, nothing to
+# rotate. Push a tag like `v0.1.4` and this does the rest.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - run: npm install -g npm@latest
+      - run: node --check index.js && node --check client.js
+      - run: npm publish --provenance --access public
