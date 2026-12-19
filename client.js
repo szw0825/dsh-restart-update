@@ -53,6 +53,7 @@ window.__ModuleLoader__.load({
       'dialog.restartConfirm': '仍要重启',
       'notes.missing': '该版本还没有对应的 Release，暂时没有更新说明。',
       'notes.error': '更新说明加载失败，稍后会自动重试。',
+      'notes.loading': '更新说明加载中…',
       'notes.none': '暂无更新说明。',
       'state.updating': '更新中…',
       'state.restarting': '重启中…',
@@ -88,6 +89,7 @@ window.__ModuleLoader__.load({
       'dialog.restartConfirm': 'Restart anyway',
       'notes.missing': 'No release page exists for this version yet, so there are no notes.',
       'notes.error': 'Could not load the release notes. Retrying automatically.',
+      'notes.loading': 'Loading release notes…',
       'notes.none': 'No release notes available.',
       'state.updating': 'Updating…',
       'state.restarting': 'Restarting…',
@@ -141,6 +143,10 @@ window.__ModuleLoader__.load({
 .rb-notes{max-height:min(52vh,400px);overflow:auto;padding-right:8px;font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary);scrollbar-width:thin}
 .rb-notes::-webkit-scrollbar{width:8px}
 .rb-notes::-webkit-scrollbar-thumb{background:var(--dsw-alias-border-l2);border-radius:8px}
+.rb-note-version + .rb-note-version{margin-top:14px;padding-top:12px;border-top:1px solid var(--dsw-alias-border-l2)}
+.rb-note-version-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:0 0 4px}
+.rb-note-version-name{font-size:12px;font-weight:600;color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums}
+.rb-note-version-date{flex:none;font-size:11px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}
 .rb-md-h{margin:12px 0 3px;font-size:12px;font-weight:600;line-height:1.5;color:var(--dsw-alias-label-primary)}
 .rb-md-h:first-child{margin-top:0}
 .rb-md-p{margin:6px 0}
@@ -555,9 +561,10 @@ window.__ModuleLoader__.load({
         void check()
       }
 
-      const notesBody = status?.notes?.body
-      const sections = notesBody === undefined ? undefined : splitNotes(notesBody)
-      const section = sections === undefined ? undefined : (chinese ? sections.zh : sections.en)
+      const rawNotes = status?.notes
+      const notesList = Array.isArray(rawNotes)
+        ? rawNotes
+        : rawNotes === undefined ? [] : [rawNotes]
       const notesState = status?.notesStatus
       const published = formatTime(status?.publishedAt)
       const engine = status?.engineWarning
@@ -584,10 +591,31 @@ window.__ModuleLoader__.load({
         engine === undefined ? null : h('div', { className: 'rb-hint rb-hint-warn' },
           `${translate('dialog.engine')} ${engine.wanted}${translate('dialog.engineTail')} ${engine.actual}`),
         h('div', { className: 'rb-notes' },
-          notesState === 'ok' && section !== undefined
-            ? renderNotes(section)
+          notesList.length > 0
+            ? notesList.map((note, index) => {
+              const body = typeof note?.body === 'string' ? note.body : ''
+              const sections = body === '' ? undefined : splitNotes(body)
+              const section = sections === undefined ? undefined : (chinese ? sections.zh : sections.en)
+              const hasBody = section !== undefined && section.trim() !== ''
+              return h('section', {
+                key: `note-${note?.version ?? index}`,
+                className: 'rb-note-version',
+              },
+              h('div', { className: 'rb-note-version-head' },
+                h('span', { className: 'rb-note-version-name' },
+                  note?.version === undefined ? '' : `v${note.version}`),
+                note?.publishedAt === undefined ? null : h('span', { className: 'rb-note-version-date' },
+                  formatTime(note.publishedAt))),
+              hasBody
+                ? renderNotes(section)
+                : h('p', { className: 'rb-md-p' }, translate(note?.missing === true || body === ''
+                  ? 'notes.missing' : 'notes.none')))
+            })
             : h('p', { className: 'rb-md-p' }, translate(
-              notesState === 'missing' ? 'notes.missing' : notesState === 'error' ? 'notes.error' : 'notes.none'))),
+              notesState === 'missing' ? 'notes.missing'
+                : notesState === 'error' ? 'notes.error'
+                  : notesState === 'loading' ? 'notes.loading'
+                    : 'notes.none'))),
         h('div', { className: 'rb-foot' },
           h('a', {
             className: 'rb-link',

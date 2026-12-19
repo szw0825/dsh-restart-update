@@ -28,7 +28,7 @@ npm version patch --no-git-tag-version   # 0.1.2 → 0.1.3
 npm version minor --no-git-tag-version   # 行为有新增时
 ```
 
-只有**行为变化**才升 minor；纯修 bug 用 patch。`engines.dsh`（现在是 `>=0.2.3-0 <0.3.0`）只在跟随 dsh 大版本时改。
+只有**行为变化**才升 minor；纯修 bug 用 patch。`engines.dsh` 是可选的兼容声明；本插件不声明它，也不声明 `@deepseek-ai/dsh` peer 依赖，让 DSH 按无兼容限制处理，避免版本检查提前拦住更新。
 
 ## 3. 打包检查（不发到 registry）
 
@@ -39,7 +39,11 @@ npm pack && tar tzf dsh-restart-update-*.tgz && rm dsh-restart-update-*.tgz
 
 包里应该是这 16 个文件：`index.js`、`client.js`、`cordis.patch.yml`、`package.json`、`screenshots.json`、`icon.svg`、`icon-180.png`、`LICENSE`、`README.md`、`locale/{zh,en}.json`、`docs/{DETAIL.md,RELEASING.md,market-entry.yml,4 张 jpg}`。少了 `cordis.patch.yml` 插件就装不上，多了临时文件不该发。
 
-## 4. 发布到 npm
+## 4. 写版本更新说明
+
+每个新版本都要添加 `docs/release-notes/vX.Y.Z.md`，并用中文写明该版本的变化。发布工作流会在推送 `v*` tag 时检查这个文件；缺少更新说明时不会发布。
+
+## 5. 发布到 npm 和 GitHub Release
 
 ```sh
 npm whoami                        # 必须是 szw0825

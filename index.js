@@ -294,10 +294,12 @@ function createState(ctx) {
     installedEngines: readPackageEngines(root),
     latest: undefined,
     latestEngines: undefined,
+    versions: [],
+    targetVersions: [],
     npmPublishedAt: undefined,
     publishedAt: undefined,
     updateAvailable: false,
-    notes: undefined,
+    notesByVersion: {},
     notesStatus: 'idle',
     notesError: undefined,
     notesAttemptAt: 0,
@@ -331,11 +333,39 @@ function restoreLastCheck(state) {
   state.npmPublishedAt = typeof saved.npmPublishedAt === 'string' ? saved.npmPublishedAt : undefined
   state.publishedAt = state.npmPublishedAt
   state.lastCheckAt = typeof saved.checkedAt === 'number' ? saved.checkedAt : undefined
-  if (saved.notes !== undefined && saved.notes?.version === latest && typeof saved.notes.body === 'string') {
-    state.notes = { version: latest, body: saved.notes.body }
-    state.notesStatus = saved.notes.body === '' ? 'missing' : 'ok'
+  if (Array.isArray(saved.targetVersions)) {
+    state.targetVersions = saved.targetVersions
+      .filter((version) => typeof version === 'string'
+        && parseVersion(version) !== undefined
+        && compareVersion(version, state.installed) > 0
+        && compareVersion(version, latest) <= 0)
+      .sort((a, b) => compareVersion(b, a))
+  }
+  if (state.targetVersions.length === 0) state.targetVersions = [latest]
+  if (Array.isArray(saved.notes)) {
+    for (const item of saved.notes) {
+      if (item === null || typeof item !== 'object') continue
+      const version = typeof item.version === 'string' ? item.version : undefined
+      if (version === undefined || parseVersion(version) === undefined) continue
+      const body = typeof item.body === 'string' ? item.body : ''
+      state.notesByVersion[version] = {
+        version,
+        body,
+        publishedAt: typeof item.publishedAt === 'string' ? item.publishedAt : undefined,
+        missing: item.missing === true || body === '',
+      }
+    }
+  } else if (saved.notes !== undefined && typeof saved.notes?.version === 'string'
+    && typeof saved.notes?.body === 'string') {
+    state.notesByVersion[saved.notes.version] = {
+      version: saved.notes.version,
+      body: saved.notes.body,
+      publishedAt: undefined,
+      missing: saved.notes.body === '',
+    }
   }
   state.updateAvailable = true
+  refreshNotesStatus(state)
   state.log(`restored last check: installed ${state.installed}, latest ${latest}`)
 }
 
@@ -343,13 +373,55 @@ function restoreLastCheck(state) {
 function rememberLastCheck(state) {
   if (state.sim !== undefined) return
   if (state.latest === undefined) return
+  const notes = state.targetVersions
+    .map((version) => state.notesByVersion[version])
+    .filter((entry) => entry !== undefined)
   writeStateFile({
     latest: state.latest,
     installed: state.installed,
     npmPublishedAt: state.npmPublishedAt,
     checkedAt: state.lastCheckAt,
-    notes: state.notes === undefined ? undefined : { version: state.notes.version, body: state.notes.body },
+    targetVersions: state.targetVersions,
+    notes,
   })
+}
+
+function parseReleaseTag(tag) {
+  const raw = typeof tag === 'string' ? tag.trim() : ''
+  if (raw === '') return undefined
+  const candidate = raw.startsWith('dsh-v') ? raw.slice(5)
+    : raw.startsWith('v') ? raw.slice(1) : raw
+  return parseVersion(candidate) === undefined ? undefined : candidate
+}
+
+/** All versions that are newer than installed and no newer than latest, newest first. */
+function computeTargetVersions(state, latest) {
+  if (latest === undefined || parseVersion(latest) === undefined) return []
+  const installed = state.installed
+  if (installed === undefined) return [latest]
+  if (compareVersion(latest, installed) <= 0) return []
+  const versions = Array.isArray(state.versions) ? state.versions : []
+  const targets = versions.filter((version) => version !== latest
+    && parseVersion(version) !== undefined
+    && compareVersion(version, installed) > 0
+    && compareVersion(version, latest) <= 0)
+  targets.push(latest)
+  return targets.sort((a, b) => compareVersion(b, a))
+}
+
+function refreshNotesStatus(state) {
+  const targets = state.targetVersions ?? []
+  if (targets.length === 0) {
+    state.notesStatus = 'idle'
+    return
+  }
+  const entries = targets.map((version) => state.notesByVersion[version])
+  if (entries.some((entry) => entry === undefined)) {
+    state.notesStatus = 'loading'
+    return
+  }
+  const missing = entries.filter((entry) => entry.missing === true || entry.body === '').length
+  state.notesStatus = missing === 0 ? 'ok' : missing === targets.length ? 'missing' : 'partial'
 }
 
 async function fetchNotes(ctx, state, version) {
@@ -370,31 +442,85 @@ async function fetchNotes(ctx, state, version) {
   return { missing: true }
 }
 
+/**
+ * One paginated release-list request covers a whole backfill. Asking per tag
+ * would burn the unauthenticated GitHub budget once an install is a few
+ * versions behind, so the list is shared by every target version.
+ */
+async function fetchNotesForTargets(targets) {
+  const wanted = new Set(targets)
+  const map = new Map()
+  let page = 1
+  while (wanted.size > 0 && page <= 10) {
+    let releases
+    try {
+      releases = await httpsJson(
+        `https://api.github.com/repos/${REPO}/releases?per_page=100&page=${page}`,
+        {
+          accept: 'application/vnd.github+json',
+          'x-github-api-version': '2022-11-28',
+        },
+      )
+    } catch (error) {
+      return { error: String(error?.message ?? error), map }
+    }
+    if (!Array.isArray(releases)) return { error: 'unexpected release list response', map }
+    for (const release of releases) {
+      const version = parseReleaseTag(release?.tag_name)
+      if (version === undefined || !wanted.has(version)) continue
+      map.set(version, {
+        body: typeof release?.body === 'string' ? release.body.trim() : '',
+        publishedAt: typeof release?.published_at === 'string' ? release.published_at : undefined,
+      })
+      wanted.delete(version)
+    }
+    if (releases.length < 100) break
+    page += 1
+  }
+  return { map }
+}
+
 async function ensureNotes(ctx, state) {
-  const target = state.latest
-  if (target === undefined) return
-  if (state.notes?.version === target && state.notesStatus === 'ok') return
+  const targets = state.targetVersions ?? []
+  if (targets.length === 0) {
+    state.notesStatus = 'idle'
+    return
+  }
+  const pending = targets.filter((version) => {
+    const entry = state.notesByVersion[version]
+    return entry === undefined || entry.missing === true
+  })
+  if (pending.length === 0) {
+    refreshNotesStatus(state)
+    const latestEntry = state.notesByVersion[state.latest]
+    if (latestEntry?.publishedAt !== undefined) state.publishedAt = latestEntry.publishedAt
+    return
+  }
   if (Date.now() - state.notesAttemptAt < NOTES_MIN_GAP_MS) return
   state.notesAttemptAt = Date.now()
-  const result = await fetchNotes(ctx, state, target)
-  if (result.body !== undefined) {
-    state.notes = { version: target, body: result.body }
-    state.notesStatus = result.body === '' ? 'missing' : 'ok'
-    state.notesError = undefined
-    if (result.publishedAt !== undefined) state.publishedAt = result.publishedAt
-    return
-  }
-  if (result.missing === true) {
-    state.notesStatus = 'missing'
-    state.notesError = undefined
-    if (state.notes?.version !== target) state.notes = undefined
-    return
-  }
-  state.notesError = result.error
-  if (state.notes?.version !== target) {
+  const result = await fetchNotesForTargets(pending)
+  if (result.error !== undefined) {
+    state.notesError = result.error
     state.notesStatus = 'error'
-    state.notes = undefined
+    return
   }
+  for (const version of pending) {
+    const found = result.map.get(version)
+    if (found === undefined) {
+      state.notesByVersion[version] = { version, body: '', publishedAt: undefined, missing: true }
+    } else {
+      state.notesByVersion[version] = {
+        version,
+        body: found.body,
+        publishedAt: found.publishedAt,
+        missing: found.body === '',
+      }
+    }
+  }
+  state.notesError = undefined
+  refreshNotesStatus(state)
+  const latestEntry = state.notesByVersion[state.latest]
+  if (latestEntry?.publishedAt !== undefined) state.publishedAt = latestEntry.publishedAt
 }
 
 async function runCheck(ctx, state) {
@@ -402,9 +528,10 @@ async function runCheck(ctx, state) {
   state.checking = true
   try {
     const packument = await httpsJson(`https://registry.npmjs.org/${PACKAGE}`)
-    const versions = Object.keys(packument.versions ?? {})
+    const versions = Object.keys(packument.versions ?? {}).filter((version) => parseVersion(version) !== undefined)
     const latest = pickLatest(versions)
     if (latest === undefined) throw new Error('registry carried no versions')
+    state.versions = versions
     state.latest = latest
     state.latestEngines = packument.versions?.[latest]?.engines?.node
     state.npmPublishedAt = packument.time?.[latest]
@@ -413,6 +540,7 @@ async function runCheck(ctx, state) {
     state.lastError = undefined
     state.updateAvailable = state.installed !== undefined
       && compareVersion(latest, state.installed) > 0
+    state.targetVersions = state.updateAvailable ? computeTargetVersions(state, latest) : []
     state.log(`checked: installed ${state.installed ?? '?'}, latest ${latest}`)
   } catch (error) {
     state.lastError = String(error?.message ?? error)
@@ -436,9 +564,21 @@ function statusPayload(state) {
   const simulated = state.sim
   const latest = simulated?.latest ?? state.latest
   const updateAvailable = simulated === undefined ? state.updateAvailable : true
-  const notes = simulated !== undefined && state.simNotes !== undefined
-    ? state.simNotes
-    : state.notes
+  const targets = simulated !== undefined
+    ? (simulated.targetVersions ?? [])
+    : (state.targetVersions ?? [])
+  const notes = (() => {
+    if (simulated !== undefined && state.simNotes !== undefined) return state.simNotes
+    if (simulated !== undefined) return []
+    return targets.map((version) => {
+      const entry = state.notesByVersion[version]
+      if (entry === undefined) return { version, missing: true }
+      return { version, body: entry.body, publishedAt: entry.publishedAt, missing: entry.missing === true }
+    })
+  })()
+  const notesStatus = simulated !== undefined
+    ? (state.simNotesStatus ?? (notes.length === 0 ? 'idle' : 'ok'))
+    : state.notesStatus
   const installed = state.installed
   const crossMinor = updateAvailable && installed !== undefined && latest !== undefined
     && (() => {
@@ -485,9 +625,9 @@ function statusPayload(state) {
     latest,
     updateAvailable,
     publishedAt: simulated?.publishedAt ?? state.publishedAt,
-    notes: notes === undefined ? undefined : { version: notes.version, body: notes.body },
-    notesStatus: notes === undefined ? state.notesStatus : 'ok',
-    notesError: state.notesError,
+    notes,
+    notesStatus,
+    notesError: simulated !== undefined ? state.simNotesError : state.notesError,
     lastCheckAt: state.lastCheckAt,
     lastError: state.lastError,
     checking: state.checking,
@@ -641,14 +781,50 @@ export function apply(ctx) {
           } else {
             const version = String(body?.latest ?? '')
             if (parseVersion(version) === undefined) return json({ ok: false, error: 'bad-version' }, 400)
+            let targets = computeTargetVersions(state, version)
+            if (targets.length === 0) targets = [version]
             state.sim = {
               latest: version,
               publishedAt: typeof body?.publishedAt === 'string' ? body.publishedAt : undefined,
+              targetVersions: targets,
             }
-            state.simNotes = undefined
-            const from = typeof body?.notesFrom === 'string' ? body.notesFrom : version
-            const result = await fetchNotes(ctx, state, from)
-            if (result.body !== undefined) state.simNotes = { version: from, body: result.body }
+            state.simNotes = []
+            state.simNotesStatus = 'idle'
+            state.simNotesError = undefined
+            const from = typeof body?.notesFrom === 'string' ? body.notesFrom : undefined
+            if (from !== undefined) {
+              const result = await fetchNotes(ctx, state, from)
+              if (result.body !== undefined) {
+                state.simNotes = [{
+                  version: from,
+                  body: result.body,
+                  publishedAt: result.publishedAt,
+                  missing: result.body === '',
+                }]
+                state.simNotesStatus = result.body === '' ? 'missing' : 'ok'
+              } else {
+                state.simNotesStatus = result.missing === true ? 'missing' : 'error'
+                state.simNotesError = result.error
+              }
+            } else {
+              const result = await fetchNotesForTargets(targets)
+              if (result.error !== undefined) {
+                state.simNotesStatus = 'error'
+                state.simNotesError = result.error
+              } else {
+                state.simNotes = targets.map((versionKey) => {
+                  const found = result.map.get(versionKey)
+                  return {
+                    version: versionKey,
+                    body: found?.body ?? '',
+                    publishedAt: found?.publishedAt,
+                    missing: found === undefined || found.body === '',
+                  }
+                })
+                const missing = state.simNotes.filter((entry) => entry.missing === true).length
+                state.simNotesStatus = missing === 0 ? 'ok' : missing === state.simNotes.length ? 'missing' : 'partial'
+              }
+            }
           }
           return json(statusPayload(state))
         }

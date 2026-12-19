@@ -2,7 +2,7 @@
 
 给 DeepSeek Harness（dsh）Web 界面加两个按钮：**检查更新** 和 **重启**，就在左侧边栏底部、原生「更多」之上。
 
-- **检查更新** —— 每小时向 npm 查询一次 `@deepseek-ai/dsh` 是否有更新的版本（预发布版本也参与比较）。有新版本时这一行变成 **立即更新**，带红点与最新版本号；点开可以先看这个版本的中文或英文更新说明，确认后一键更新并重启。
+- **检查更新** —— 每小时向 npm 查询一次 `@deepseek-ai/dsh` 是否有更新的版本（预发布版本也参与比较）。有新版本时这一行变成 **立即更新**，带红点与最新版本号；点开可以先看从已安装版本到最新版本之间所有版本的更新说明（按界面语言显示中文或英文），确认后一键更新并重启。
 - **重启** —— 直接重启 dsh web。
 - 检测到有任务或对话正在运行时，两者都会先弹窗确认。
 
@@ -35,7 +35,7 @@ dsh plugin add /path/to/dsh-restart-update
 
 没有 systemd 用户单元时（例如直接在终端里跑 `dsh web`），两者都会回退为“原样重新执行同一条命令行”。
 
-网络只访问 `https://registry.npmjs.org/@deepseek-ai/dsh`（版本列表）与 `https://api.github.com/repos/deepseek-ai/deepseek-harness/releases/tags/...`（更新说明）。没有遥测、没有其它域名、不调用模型 —— 这个插件不消耗 token。
+网络只访问 `https://registry.npmjs.org/@deepseek-ai/dsh`（版本列表）与 `https://api.github.com/repos/deepseek-ai/deepseek-harness/releases`（更新说明）。没有遥测、没有其它域名、不调用模型 —— 这个插件不消耗 token。`package.json` 不声明 `engines.dsh`，由 DSH 的插件管理器按现行规则处理兼容性。
 
 更新失败时，按钮会在六分钟看门狗之后自行恢复，错误就地显示；手动回滚：`npm install -g @deepseek-ai/dsh@<上一个版本>`。
 

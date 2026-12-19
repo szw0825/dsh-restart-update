@@ -7,7 +7,7 @@ on:
     tags: ['v*']
 
 permissions:
-  contents: read
+  contents: write
   id-token: write
 
 jobs:
@@ -21,7 +21,25 @@ jobs:
           registry-url: https://registry.npmjs.org
       - run: npm install -g npm@latest
       - run: node --check index.js && node --check client.js
+      - name: Check release notes
+        run: test -f "docs/release-notes/${GITHUB_REF_NAME}.md"
       - name: Publish
         run: |
           set -o pipefail
-          npm publish --provenance --access public
+          if npm view "dsh-restart-update@${GITHUB_REF_NAME#v}" version >/dev/null 2>&1; then
+            echo "npm version already published; continuing to GitHub Release"
+          else
+            npm publish --provenance --access public
+          fi
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            echo "GitHub Release already exists"
+          else
+            gh release create "${GITHUB_REF_NAME}" \
+              --verify-tag \
+              --title "${GITHUB_REF_NAME}" \
+              --notes-file "docs/release-notes/${GITHUB_REF_NAME}.md"
+          fi
